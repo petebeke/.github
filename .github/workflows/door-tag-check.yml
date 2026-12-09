@@ -1,0 +1,56 @@
+name: Door tag check (W1-2, R4 floor)
+
+on:
+  workflow_call:
+
+jobs:
+  door:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Require exactly one door label, one-way needs an approval
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const labels = pr.labels.map(l => l.name);
+            const oneWay = labels.includes('door:one-way');
+            const twoWay = labels.includes('door:two-way');
+
+            if (!oneWay && !twoWay) {
+              core.setFailed(
+                "Missing door tag. Every PR needs exactly one of 'door:one-way' or " +
+                "'door:two-way' (plan W1-2 / R4: missing tag = no merge)."
+              );
+              return;
+            }
+            if (oneWay && twoWay) {
+              core.setFailed("PR has both door:one-way and door:two-way — pick exactly one.");
+              return;
+            }
+
+            if (oneWay) {
+              const reviews = await github.rest.pulls.listReviews({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+              });
+              const approved = reviews.data.some(r => r.state === 'APPROVED');
+              if (!approved) {
+                core.setFailed(
+                  "door:one-way requires a human approval before merge (plan: one-way -> " +
+                  "human hard block). No approving review found yet. NOTE: this floor " +
+                  "cannot yet restrict approval to a NAMED door approver -- the plan's " +
+                  "'2 named door approvers per T1 repo' list has not been populated " +
+                  "(flagged in TIER-CLASSIFICATION-DRAFT-2026-12-09.md). Today this accepts " +
+                  "any approving review as the floor; tighten to a named-approver allowlist " +
+                  "once that list exists."
+                );
+                return;
+              }
+              core.info("door:one-way, approved -- OK");
+              return;
+            }
+
+            core.info("door:two-way -- OK");
