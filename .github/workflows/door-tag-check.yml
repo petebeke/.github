@@ -1,22 +1,40 @@
 name: Door tag check (W1-2, R4 floor)
 
+# Callers that pass nothing keep the label rule, plus one tightening: a one-way approval must be on
+# the PR's current head commit.
+#
+# A caller that passes `policy: true` also gets, read from the PR's BASE branch so a PR cannot
+# rewrite the rule that judges it:
+#   .github/door-approvers.txt       one GitHub login per line; only these approvals count
+#   .github/door-classification.md   which changes may be door:two-way
+# Such a caller must grant `contents: read`, and should run on pull_request_target (no code from the
+# PR is checked out or executed here) so the PR cannot edit the caller either.
+
 on:
   workflow_call:
+    inputs:
+      policy:
+        type: boolean
+        default: false
 
 jobs:
   door:
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: read
     steps:
       - name: Require exactly one door label, one-way needs an approval
         uses: actions/github-script@v7
+        env:
+          DOOR_POLICY: ${{ inputs.policy }}
         with:
           script: |
-            const pr = context.payload.pull_request;
+            const { owner, repo } = context.repo;
+            const number = context.payload.pull_request.number;
+            // Read the PR fresh: a review event, or a re-run, can carry an old payload.
+            const pr = (await github.rest.pulls.get({ owner, repo, pull_number: number })).data;
             const labels = pr.labels.map(l => l.name);
             const oneWay = labels.includes('door:one-way');
             const twoWay = labels.includes('door:two-way');
+            const policy = process.env.DOOR_POLICY === 'true';
 
             if (!oneWay && !twoWay) {
               core.setFailed(
@@ -30,27 +48,80 @@ jobs:
               return;
             }
 
+            // With policy on, a missing or unreadable file is a failure, never a pass.
+            async function baseFile(path) {
+              const res = await github.rest.repos.getContent({ owner, repo, path, ref: pr.base.ref });
+              return Buffer.from(res.data.content, 'base64').toString('utf8');
+            }
+            const lines = text => text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'));
+            const block = (text, name) => {
+              const m = text.match(new RegExp('```' + name + '\\n([\\s\\S]*?)```'));
+              return m ? lines(m[1]) : [];
+            };
+            const glob = g => new RegExp('^' + g
+              .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+              .replace(/\*\*\//g, '\u0001')
+              .replace(/\*\*/g, '\u0002')
+              .replace(/\*/g, '[^/]*')
+              .replace(/\u0001/g, '(?:.*/)?')
+              .replace(/\u0002/g, '.*') + '$');
+            const matches = (globs, path) => globs.some(g => glob(g).test(path));
+
             if (oneWay) {
-              const reviews = await github.rest.pulls.listReviews({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                pull_number: pr.number,
-              });
-              const approved = reviews.data.some(r => r.state === 'APPROVED');
-              if (!approved) {
-                core.setFailed(
-                  "door:one-way requires a human approval before merge (plan: one-way -> " +
-                  "human hard block). No approving review found yet. NOTE: this floor " +
-                  "cannot yet restrict approval to a NAMED door approver -- the plan's " +
-                  "'2 named door approvers per T1 repo' list has not been populated " +
-                  "(flagged in TIER-CLASSIFICATION-DRAFT-2026-12-09.md). Today this accepts " +
-                  "any approving review as the floor; tighten to a named-approver allowlist " +
-                  "once that list exists."
-                );
+              const approvers = policy
+                ? lines(await baseFile('.github/door-approvers.txt')).map(s => s.toLowerCase())
+                : null;
+              const who = approvers ? ' from ' + (approvers.join(' or ') || '(no approver listed)') : '';
+              const reviews = await github.paginate(github.rest.pulls.listReviews,
+                { owner, repo, pull_number: number, per_page: 100 });
+              // Each reviewer's latest verdict counts; a plain comment does not change it.
+              const latest = new Map();
+              for (const r of reviews) {
+                if (r.user && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) {
+                  latest.set(r.user.login.toLowerCase(), r);
+                }
+              }
+              const approvals = [...latest]
+                .filter(([login, r]) => r.state === 'APPROVED' && (!approvers || approvers.includes(login)))
+                .map(([, r]) => r);
+              if (approvals.some(r => r.commit_id === pr.head.sha)) {
+                core.info('door:one-way, approved on the current commit -- OK');
                 return;
               }
-              core.info("door:one-way, approved -- OK");
+              core.setFailed(approvals.length
+                ? 'approval stale — re-approve after last commit'
+                : 'door:one-way requires an approval' + who + ' before merge. None found.');
               return;
+            }
+
+            if (policy) {
+              const rule = await baseFile('.github/door-classification.md');
+              const allow = block(rule, 'two-way');
+              const never = block(rule, 'one-way');
+              const tests = block(rule, 'tests');
+              const files = await github.paginate(github.rest.pulls.listFiles,
+                { owner, repo, pull_number: number, per_page: 100 });
+              const problems = [];
+              if (files.length >= 3000 || files.length !== pr.changed_files) {
+                problems.push('the file list is incomplete, so the change cannot be classified');
+              }
+              for (const f of files) {
+                for (const path of [f.filename, f.previous_filename].filter(Boolean)) {
+                  if (matches(never, path) || !matches(allow, path)) problems.push('not two-way: ' + path);
+                }
+                const old = f.previous_filename || f.filename;
+                if (['removed', 'renamed'].includes(f.status) && matches(tests, old)) {
+                  problems.push('a test is removed or renamed: ' + old);
+                }
+              }
+              if (!/^Reversible because:[ \t]*\S/m.test(pr.body || '')) {
+                problems.push("the PR body needs a line starting 'Reversible because:' followed by the reason");
+              }
+              if (problems.length) {
+                core.setFailed('door:two-way is not allowed here; label it door:one-way or fix:\n- ' +
+                  [...new Set(problems)].slice(0, 20).join('\n- '));
+                return;
+              }
             }
 
             core.info("door:two-way -- OK");
