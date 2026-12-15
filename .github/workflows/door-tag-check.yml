@@ -58,14 +58,14 @@ jobs:
               const m = text.match(new RegExp('```' + name + '\\n([\\s\\S]*?)```'));
               return m ? lines(m[1]) : [];
             };
-            const glob = g => new RegExp('^' + g
+            const globRe = g => new RegExp('^' + g
               .replace(/[.+^${}()|[\]\\]/g, '\\$&')
               .replace(/\*\*\//g, '\u0001')
               .replace(/\*\*/g, '\u0002')
               .replace(/\*/g, '[^/]*')
               .replace(/\u0001/g, '(?:.*/)?')
               .replace(/\u0002/g, '.*') + '$');
-            const matches = (globs, path) => globs.some(g => glob(g).test(path));
+            const matches = (globs, path) => globs.some(g => globRe(g).test(path));
 
             if (oneWay) {
               const approvers = policy
