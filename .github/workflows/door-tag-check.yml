@@ -7,7 +7,7 @@ name: Door tag check (W1-2, R4 floor)
 # rewrite the rule that judges it:
 #   .github/door-approvers.txt       one GitHub login per line; only these approvals count
 #   .github/door-classification.md   which changes may be door:two-way
-# and a door:one-way PR is also approved by the owner's own thumbs-up on the open `Batch for ...` issue in
+# and (for every caller, strict or not) a door:one-way PR is also approved by the owner's own thumbs-up on the open `Batch for ...` issue in
 # petebeke/.github that lists it at its current commit (see batchApproval below).
 # Such a caller must grant `contents: read`, and should run on pull_request_target (no code from the
 # PR is checked out or executed here) so the PR cannot edit the caller either.
@@ -99,14 +99,17 @@ jobs:
                 .filter(i => !i.pull_request && /^Batch for /.test(i.title || '')
                   && BATCH_AUTHORS.includes(i.user && i.user.login));
               let why = 'no open batch issue lists this PR at this commit';
+              core.info('batch: ' + issues.length + ' open batch issue(s) visible to this token');
               for (const issue of issues) {
                 const listed = (issue.body || '').split('\n').map(l => l.match(LINE)).filter(Boolean)
                   .some(m => m[1].toLowerCase() === repo.toLowerCase() && Number(m[2]) === number
                     && prNow.head.sha.toLowerCase().startsWith(m[3].toLowerCase()));
+                core.info('batch #' + issue.number + ': lists this PR at this commit = ' + listed);
                 if (!listed) continue;
                 const reactions = await github.paginate(github.rest.reactions.listForIssue,
                   { ...BATCH, issue_number: issue.number, content: '+1', per_page: 100 });
                 const mine = reactions.filter(r => isOwner(r.user));
+                core.info('batch #' + issue.number + ': ' + reactions.length + ' thumbs-up, ' + mine.length + ' from ' + BATCH_APPROVER);
                 if (!mine.length) { why = 'batch #' + issue.number + ' has no thumbs-up from ' + BATCH_APPROVER; continue; }
                 const reactedAt = mine.map(r => Date.parse(r.created_at)).sort((a, b) => a - b)[0];
                 const edits = (await github.graphql(
@@ -148,7 +151,7 @@ jobs:
               // One-click batch approval (strict callers only). The owner's own thumbs-up on the current
               // batch issue approves exactly the PRs, at exactly the commits, that were listed in the
               // issue body when he reacted. Nothing an agent writes can stand in for that reaction.
-              if (policy && (!approvers || approvers.includes(BATCH_APPROVER))) {
+              if (!approvers || approvers.includes(BATCH_APPROVER)) {
                 const batch = await batchApproval(pr);
                 if (batch.ok) {
                   core.info('door:one-way, approved by ' + BATCH_APPROVER + ' on batch issue #' + batch.issue + ' -- OK');
