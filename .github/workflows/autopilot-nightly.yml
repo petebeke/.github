@@ -1,0 +1,47 @@
+name: Autopilot (nightly)
+
+# Runs pr-autopilot.py over every open PR once a day. Report-only unless the repository variable
+# AUTOPILOT_ACTING is "on". Even then it only merges what the script decides and GitHub's required
+# checks allow, and pr-autopilot.py itself holds all code until ROLLBACK_PROVEN is true.
+# Needs the repository secret APP_KEY (the GitHub App's private key). That key is never stored in AWS.
+
+on:
+  schedule:
+    - cron: "0 9 * * *"   # 09:00 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: autopilot
+  cancel-in-progress: false
+
+jobs:
+  autopilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: 6225946
+          private-key: ${{ secrets.APP_KEY }}
+          owner: petebeke
+      - uses: actions/checkout@v4
+        with:
+          repository: petebeke/Estate_Toolchain
+          token: ${{ steps.app.outputs.token }}
+          path: toolchain
+          sparse-checkout: tools
+      - name: Decide, and merge only when AUTOPILOT_ACTING is on
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ACTING: ${{ vars.AUTOPILOT_ACTING }}
+        run: |
+          set -euo pipefail
+          if [ "$ACTING" = "on" ]; then
+            python3 toolchain/tools/pr-autopilot.py --apply
+          else
+            python3 toolchain/tools/pr-autopilot.py
+          fi
