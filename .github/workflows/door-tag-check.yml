@@ -7,6 +7,8 @@ name: Door tag check (W1-2, R4 floor)
 # rewrite the rule that judges it:
 #   .github/door-approvers.txt       one GitHub login per line; only these approvals count
 #   .github/door-classification.md   which changes may be door:two-way
+# and a door:one-way PR is also approved by the owner's own thumbs-up on the open `Batch for ...` issue in
+# petebeke/.github that lists it at its current commit (see batchApproval below).
 # Such a caller must grant `contents: read`, and should run on pull_request_target (no code from the
 # PR is checked out or executed here) so the PR cannot edit the caller either.
 
@@ -67,6 +69,61 @@ jobs:
               .replace(/\u0002/g, '.*') + '$');
             const matches = (globs, path) => globs.some(g => globRe(g).test(path));
 
+            // ---- One-click batch approval -------------------------------------------------------
+            // The batch issue lives in this public repo. Only the reaction's user.login matters: it must
+            // be exactly BATCH_APPROVER and a real User (never a bot or app). The issue body is a snapshot:
+            // a line `- [ ] <repo>#<n> @ <sha7>` approves that PR at that commit only. If the body was
+            // edited after the reaction, nothing in it is trusted until the owner reacts again.
+            const BATCH_APPROVER = 'petebeke';
+            const BATCH = { owner: 'petebeke', repo: '.github' };
+            const BATCH_AUTHORS = ['petebeke', 'petebeke-agent[bot]'];
+            const LINE = /^\s*-\s*\[[ xX]\]\s*([A-Za-z0-9._-]+)#(\d+)\s*@\s*([0-9a-f]{7,40})\b/i;
+            const isOwner = u => !!u && u.type === 'User' && u.login === BATCH_APPROVER;
+            function skipped(comments, repoName, n) {
+              for (const c of comments) {
+                if (!isOwner(c.user)) continue;
+                for (const m of (c.body || '').matchAll(/^\s*skip:\s*(.+)$/gim)) {
+                  for (const t of m[1].matchAll(/([A-Za-z0-9._-]*)#(\d+)/g)) {
+                    // `#12` with no repo holds every PR numbered 12 (the safe reading).
+                    if (Number(t[2]) === n && (!t[1] || t[1].toLowerCase() === repoName.toLowerCase())) return true;
+                  }
+                }
+              }
+              return false;
+            }
+            async function batchApproval(prNow) {
+              // The author is the guard (only the owner or his agent app can author these); the title just
+              // keeps ordinary issues out. The app has no permission to label issues, so no label is needed.
+              const issues = (await github.rest.issues.listForRepo({ ...BATCH, state: 'open',
+                sort: 'created', direction: 'desc', per_page: 10 })).data
+                .filter(i => !i.pull_request && /^Batch for /.test(i.title || '')
+                  && BATCH_AUTHORS.includes(i.user && i.user.login));
+              let why = 'no open batch issue lists this PR at this commit';
+              for (const issue of issues) {
+                const listed = (issue.body || '').split('\n').map(l => l.match(LINE)).filter(Boolean)
+                  .some(m => m[1].toLowerCase() === repo.toLowerCase() && Number(m[2]) === number
+                    && prNow.head.sha.toLowerCase().startsWith(m[3].toLowerCase()));
+                if (!listed) continue;
+                const reactions = await github.paginate(github.rest.reactions.listForIssue,
+                  { ...BATCH, issue_number: issue.number, content: '+1', per_page: 100 });
+                const mine = reactions.filter(r => isOwner(r.user));
+                if (!mine.length) { why = 'batch #' + issue.number + ' has no thumbs-up from ' + BATCH_APPROVER; continue; }
+                const reactedAt = mine.map(r => Date.parse(r.created_at)).sort((a, b) => a - b)[0];
+                const edits = (await github.graphql(
+                  'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){userContentEdits(first:50){nodes{createdAt}}}}}',
+                  { o: BATCH.owner, r: BATCH.repo, n: issue.number })).repository.issue.userContentEdits.nodes || [];
+                if (edits.some(e => Date.parse(e.createdAt) > reactedAt)) {
+                  why = 'batch #' + issue.number + ' was edited after the thumbs-up; react again';
+                  continue;
+                }
+                const comments = await github.paginate(github.rest.issues.listComments,
+                  { ...BATCH, issue_number: issue.number, per_page: 100 });
+                if (skipped(comments, repo, number)) { why = 'skipped by the owner on batch #' + issue.number; continue; }
+                return { ok: true, issue: issue.number };
+              }
+              return { ok: false, why };
+            }
+
             if (oneWay) {
               const approvers = policy
                 ? lines(await baseFile('.github/door-approvers.txt')).map(s => s.toLowerCase())
@@ -87,6 +144,17 @@ jobs:
               if (approvals.some(r => r.commit_id === pr.head.sha)) {
                 core.info('door:one-way, approved on the current commit -- OK');
                 return;
+              }
+              // One-click batch approval (strict callers only). The owner's own thumbs-up on the current
+              // batch issue approves exactly the PRs, at exactly the commits, that were listed in the
+              // issue body when he reacted. Nothing an agent writes can stand in for that reaction.
+              if (policy && (!approvers || approvers.includes(BATCH_APPROVER))) {
+                const batch = await batchApproval(pr);
+                if (batch.ok) {
+                  core.info('door:one-way, approved by ' + BATCH_APPROVER + ' on batch issue #' + batch.issue + ' -- OK');
+                  return;
+                }
+                if (batch.why) core.info('batch approval: ' + batch.why);
               }
               core.setFailed(approvals.length
                 ? 'approval stale — re-approve after last commit'
