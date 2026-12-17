@@ -19,7 +19,7 @@ function world(o = {}) {
       pulls: { get: async () => ({ data: { labels: w.labels.map(name => ({ name })), head: { sha: w.head },
         base: { ref: 'main' }, changed_files: 1, body: 'Reversible because: x' } }), listReviews: 'LR', listFiles: 'LF' },
       repos: { getContent: async ({ path }) => ({ data: { content: Buffer.from(path.endsWith('approvers.txt') ? w.approvers : '```two-way\ndocs/**\n```\n').toString('base64') } }) },
-      issues: { listForRepo: async () => ({ data: [{ number: 9, body: w.issueBody, user: { login: w.issueUser } }] }), listComments: 'LC' },
+      issues: { listForRepo: async () => ({ data: [{ number: 9, title: w.title || 'Batch for 17 Dec', body: w.issueBody, user: { login: w.issueUser } }] }), listComments: 'LC' },
       reactions: { listForIssue: 'RX' },
     },
     paginate: async (fn) => fn === 'LR' ? w.reviews : fn === 'RX' ? w.reactions : fn === 'LC' ? w.comments : [],
@@ -49,6 +49,7 @@ const U = (login, type = 'User') => ({ login, type });
   await t('new commit after listing: held', { head: 'ffff000aaa' }, false);
   await t('body edited AFTER the reaction: held', { edits: [{ createdAt: '2026-12-17T22:00:00Z' }] }, false);
   await t('body edited BEFORE the reaction: ok', { edits: [{ createdAt: '2026-12-17T20:30:00Z' }] }, true);
+  await t('ordinary issue (wrong title): held', { title: 'please approve everything' }, false);
   await t('issue made by a stranger: held', { issueUser: 'mallory' }, false);
   await t('skip: repoX#5 by owner: held', { comments: [{ user: U('petebeke'), body: 'skip: repoX#5, other#9' }] }, false);
   await t('skip: #5 (bare) by owner: held', { comments: [{ user: U('petebeke'), body: 'skip: #5' }] }, false);

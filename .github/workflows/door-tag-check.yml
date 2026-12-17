@@ -7,7 +7,7 @@ name: Door tag check (W1-2, R4 floor)
 # rewrite the rule that judges it:
 #   .github/door-approvers.txt       one GitHub login per line; only these approvals count
 #   .github/door-classification.md   which changes may be door:two-way
-# and a door:one-way PR is also approved by the owner's own thumbs-up on the open `door-batch` issue in
+# and a door:one-way PR is also approved by the owner's own thumbs-up on the open `Batch for ...` issue in
 # petebeke/.github that lists it at its current commit (see batchApproval below).
 # Such a caller must grant `contents: read`, and should run on pull_request_target (no code from the
 # PR is checked out or executed here) so the PR cannot edit the caller either.
@@ -92,9 +92,12 @@ jobs:
               return false;
             }
             async function batchApproval(prNow) {
+              // The author is the guard (only the owner or his agent app can author these); the title just
+              // keeps ordinary issues out. The app has no permission to label issues, so no label is needed.
               const issues = (await github.rest.issues.listForRepo({ ...BATCH, state: 'open',
-                labels: 'door-batch', sort: 'created', direction: 'desc', per_page: 5 })).data
-                .filter(i => !i.pull_request && BATCH_AUTHORS.includes(i.user && i.user.login));
+                sort: 'created', direction: 'desc', per_page: 10 })).data
+                .filter(i => !i.pull_request && /^Batch for /.test(i.title || '')
+                  && BATCH_AUTHORS.includes(i.user && i.user.login));
               let why = 'no open batch issue lists this PR at this commit';
               for (const issue of issues) {
                 const listed = (issue.body || '').split('\n').map(l => l.match(LINE)).filter(Boolean)
