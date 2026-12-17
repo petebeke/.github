@@ -1,0 +1,61 @@
+// Runs the REAL script from door-tag-check.yml against a mocked GitHub. `node tests/door-batch.test.js`
+const fs = require('fs'), path = require('path');
+const yml = fs.readFileSync(path.join(__dirname, '../.github/workflows/door-tag-check.yml'), 'utf8');
+const m = yml.match(/script: \|\n([\s\S]*)$/);
+const src = m[1].split('\n').map(l => l.replace(/^ {12}/, '')).join('\n');
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+const run = new AsyncFunction('github', 'context', 'core', 'process', 'Buffer', src);
+
+const T0 = Date.parse('2026-12-17T20:00:00Z');
+function world(o = {}) {
+  const w = {
+    labels: ['door:one-way'], head: 'abc1234def', reviews: [], policy: true,
+    issueBody: '- [ ] repoX#5 @ abc1234\n', issueUser: 'petebeke-agent[bot]',
+    reactions: [{ user: { login: 'petebeke', type: 'User' }, created_at: '2026-12-17T21:00:00Z' }],
+    edits: [], comments: [], approvers: 'petebeke\n', ...o };
+  const failed = [], infos = [];
+  const github = {
+    rest: {
+      pulls: { get: async () => ({ data: { labels: w.labels.map(name => ({ name })), head: { sha: w.head },
+        base: { ref: 'main' }, changed_files: 1, body: 'Reversible because: x' } }), listReviews: 'LR', listFiles: 'LF' },
+      repos: { getContent: async ({ path }) => ({ data: { content: Buffer.from(path.endsWith('approvers.txt') ? w.approvers : '```two-way\ndocs/**\n```\n').toString('base64') } }) },
+      issues: { listForRepo: async () => ({ data: [{ number: 9, body: w.issueBody, user: { login: w.issueUser } }] }), listComments: 'LC' },
+      reactions: { listForIssue: 'RX' },
+    },
+    paginate: async (fn) => fn === 'LR' ? w.reviews : fn === 'RX' ? w.reactions : fn === 'LC' ? w.comments : [],
+    graphql: async () => ({ repository: { issue: { userContentEdits: { nodes: w.edits } } } }),
+  };
+  const core = { setFailed: s => failed.push(s), info: s => infos.push(s) };
+  const context = { repo: { owner: 'petebeke', repo: 'repoX' }, payload: { pull_request: { number: 5 } } };
+  return { github, core, context, failed, infos, env: { DOOR_POLICY: String(w.policy) } };
+}
+async function t(name, o, expectOk) {
+  const x = world(o);
+  await run(x.github, x.context, x.core, { env: x.env }, Buffer);
+  const ok = x.failed.length === 0;
+  console.log((ok === expectOk ? 'PASS ' : 'FAIL ') + name + (ok === expectOk ? '' : '  -> ' + JSON.stringify(x.failed)));
+  if (ok !== expectOk) process.exitCode = 1;
+}
+const U = (login, type = 'User') => ({ login, type });
+(async () => {
+  await t('owner thumbs-up on a listed PR approves', {}, true);
+  await t('no reaction: held', { reactions: [] }, false);
+  await t('reaction by the agent app: held', { reactions: [{ user: U('petebeke-agent[bot]', 'Bot'), created_at: '2026-12-17T21:00:00Z' }] }, false);
+  await t('reaction by someone else: held', { reactions: [{ user: U('mallory'), created_at: '2026-12-17T21:00:00Z' }] }, false);
+  await t('look-alike login: held', { reactions: [{ user: U('petebeke2'), created_at: '2026-12-17T21:00:00Z' }] }, false);
+  await t('owner login but a Bot type: held', { reactions: [{ user: U('petebeke', 'Bot'), created_at: '2026-12-17T21:00:00Z' }] }, false);
+  await t('PR not in the issue body: held', { issueBody: '- [ ] repoX#6 @ abc1234\n' }, false);
+  await t('same number, other repo: held', { issueBody: '- [ ] repoY#5 @ abc1234\n' }, false);
+  await t('new commit after listing: held', { head: 'ffff000aaa' }, false);
+  await t('body edited AFTER the reaction: held', { edits: [{ createdAt: '2026-12-17T22:00:00Z' }] }, false);
+  await t('body edited BEFORE the reaction: ok', { edits: [{ createdAt: '2026-12-17T20:30:00Z' }] }, true);
+  await t('issue made by a stranger: held', { issueUser: 'mallory' }, false);
+  await t('skip: repoX#5 by owner: held', { comments: [{ user: U('petebeke'), body: 'skip: repoX#5, other#9' }] }, false);
+  await t('skip: #5 (bare) by owner: held', { comments: [{ user: U('petebeke'), body: 'skip: #5' }] }, false);
+  await t('skip for another PR: still ok', { comments: [{ user: U('petebeke'), body: 'skip: #6, repoX#7' }] }, true);
+  await t('skip comment by a stranger is ignored: ok', { comments: [{ user: U('mallory'), body: 'skip: #5' }] }, true);
+  await t('owner not in approvers file: held', { approvers: 'someoneelse\n' }, false);
+  await t('non-strict caller never uses batch: held', { policy: false }, false);
+  await t('a real review approval still works', { reactions: [], reviews: [{ user: U('petebeke'), state: 'APPROVED', commit_id: 'abc1234def' }] }, true);
+  await t('two-way PR with no classified files still fails as before', { labels: ['door:two-way'] }, false); // no files mocked -> file list incomplete -> fails, as before
+})();
