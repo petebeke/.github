@@ -1,0 +1,44 @@
+name: Door tag (W1-2 floor)
+on:
+  # pull_request_target runs this file as it is on the base branch, so a PR cannot edit its own gate.
+  # Safe here: the shared workflow only reads PR metadata and never checks out the PR's code.
+  pull_request_target:
+    types: [opened, edited, labeled, unlabeled, synchronize, reopened, ready_for_review]
+  # Re-run the moment an approval lands (or is dismissed).
+  # Needed so the PR that introduces this file is judged; harmless afterwards, because the
+  # base-branch pull_request_target run above still fails a bad PR and any failed run blocks the merge.
+  pull_request:
+    types: [opened, edited, labeled, unlabeled, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted, dismissed]
+jobs:
+  door:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: petebeke/.github/.github/workflows/door-tag-check.yml@main
+    with:
+      policy: false  # switched on by a follow-up PR, once the policy files are on main
+  # A passing run does not replace an earlier failed run of the same check on the same commit (for
+  # example the run made before the approval), and the failed one still blocks the merge. Once this
+  # run has passed, re-run those. Each re-run re-reads the PR, so nothing stale can turn green.
+  rerun-earlier-failures:
+    needs: door
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          SELF: ${{ github.run_id }}
+        run: |
+          set -u
+          gh api "repos/$GH_REPO/actions/workflows/door-check.yml/runs?head_sha=$SHA&per_page=50" \
+            --jq '.workflow_runs[] | select(.id != ('"$SELF"') and (.conclusion=="failure" or .conclusion=="startup_failure")) | .id' |
+          while read -r id; do
+            echo "re-running door run $id"
+            gh api -X POST "repos/$GH_REPO/actions/runs/$id/rerun-failed-jobs" || true
+          done
