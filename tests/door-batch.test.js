@@ -56,7 +56,8 @@ const U = (login, type = 'User') => ({ login, type });
   await t('skip for another PR: still ok', { comments: [{ user: U('petebeke'), body: 'skip: #6, repoX#7' }] }, true);
   await t('skip comment by a stranger is ignored: ok', { comments: [{ user: U('mallory'), body: 'skip: #5' }] }, true);
   await t('owner not in approvers file: held', { approvers: 'someoneelse\n' }, false);
-  await t('non-strict caller never uses batch: held', { policy: false }, false);
+  await t('non-strict caller also accepts the owner thumbs-up: ok', { policy: false }, true);
+  await t('non-strict caller, no reaction: held', { policy: false, reactions: [] }, false);
   await t('a real review approval still works', { reactions: [], reviews: [{ user: U('petebeke'), state: 'APPROVED', commit_id: 'abc1234def' }] }, true);
   await t('two-way PR with no classified files still fails as before', { labels: ['door:two-way'] }, false); // no files mocked -> file list incomplete -> fails, as before
 })();
