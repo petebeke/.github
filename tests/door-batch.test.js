@@ -23,7 +23,10 @@ function world(o = {}) {
       reactions: { listForIssue: 'RX' },
     },
     paginate: async (fn) => fn === 'LR' ? w.reviews : fn === 'RX' ? w.reactions : fn === 'LC' ? w.comments : [],
-    graphql: async () => ({ repository: { issue: { userContentEdits: { nodes: w.edits } } } }),
+    graphql: async (q) => q.includes('userContentEdits')
+      ? ({ repository: { issue: { userContentEdits: { nodes: w.edits } } } })
+      : ({ repository: { issues: { nodes: [{ number: 9, title: w.title || 'Batch for 17 Dec', body: w.issueBody,
+          author: { login: w.issueUser.replace('[bot]', '') } }] } } }),
   };
   const core = { setFailed: s => failed.push(s), info: s => infos.push(s) };
   const context = { repo: { owner: 'petebeke', repo: 'repoX' }, payload: { pull_request: { number: 5 } } };
