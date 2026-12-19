@@ -96,14 +96,20 @@ jobs:
               // keeps ordinary issues out. The app has no permission to label issues, so no label is needed.
               // REST issue listing returns nothing to an Actions token for another repo (probed 2026-12-18),
               // so the open issues are read through GraphQL, which works and also names the author.
-              const found = (await github.graphql(
-                'query($o:String!,$r:String!){repository(owner:$o,name:$r){issues(first:10,states:OPEN,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title body author{login}}}}}',
-                { o: BATCH.owner, r: BATCH.repo })).repository.issues.nodes || [];
+              // Retry: one live run (clientmindiq#1231, 2026-12-18) saw zero issues while the issue was open.
+              // First 50 open issues, because a new batch issue is opened daily and the oldest must stay visible.
+              let found = [];
+              for (let attempt = 1; attempt <= 3 && !found.length; attempt++) {
+                found = (await github.graphql(
+                  'query($o:String!,$r:String!){repository(owner:$o,name:$r){issues(first:50,states:OPEN,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title body author{login}}}}}',
+                  { o: BATCH.owner, r: BATCH.repo })).repository.issues.nodes || [];
+                if (!found.length) { core.info('batch: attempt ' + attempt + ' returned no open issues'); await new Promise(r => setTimeout(r, 2000)); }
+              }
               const issues = found.map(i => ({ number: i.number, title: i.title, body: i.body,
                   user: { login: (i.author && i.author.login || '') } }))
                 // GraphQL names the app `petebeke-agent`; REST names it `petebeke-agent[bot]`.
                 .filter(i => /^Batch for /.test(i.title || '') && BATCH_AUTHORS.includes(i.user.login));
-              let why = 'no open batch issue lists this PR at this commit';
+              let why = issues.length ? 'no open batch issue lists this PR at this commit' : 'COULD NOT READ the batch issue (no open "Batch for" issue visible after 3 tries): the owner thumbs-up could not be checked';
               core.info('batch: ' + issues.length + ' open batch issue(s) visible to this token');
               for (const issue of issues) {
                 const listed = (issue.body || '').split('\n').map(l => l.match(LINE)).filter(Boolean)
