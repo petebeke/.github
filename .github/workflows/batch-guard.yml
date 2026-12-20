@@ -1,0 +1,62 @@
+name: Batch guard (one a day, noon job only)
+
+# Closes any "Batch for" issue the noon job did not make, so a session cannot open an evening or
+# on-demand batch. A closed issue approves nothing: the door check and the Autopilot read open ones only.
+# Legitimate = titled exactly "Batch for DD Mon" for its own Chicago date, created from 12:00 Chicago,
+# and the first such issue of that day. Event-driven; nothing is scheduled.
+
+on:
+  issues:
+    types: [opened, reopened, edited]
+  push:
+    branches: [main]
+    paths: ['.github/workflows/batch-guard.yml']   # once, on merge: sweep what is already open
+
+permissions:
+  issues: write
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            // RULE-START
+            const chicago = iso => {
+              const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Chicago',
+                day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', hourCycle: 'h23' })
+                .formatToParts(new Date(iso)).map(x => [x.type, x.value]));
+              return { day: `${p.year} ${p.month} ${p.day}`, label: `${p.day} ${p.month.slice(0, 3)}`, hour: Number(p.hour) };
+            };
+            const fromNoonJob = i => {
+              const c = chicago(i.created_at);
+              return i.title === `Batch for ${c.label}` && c.hour >= 12;
+            };
+            // why this issue must close, or null if it is the day's batch
+            const verdict = (issue, all) => {
+              if (!fromNoonJob(issue)) return 'it was not made by the 12:00 Central noon job';
+              const first = all.filter(i => fromNoonJob(i) && chicago(i.created_at).day === chicago(issue.created_at).day
+                && i.number < issue.number)[0];
+              return first ? `a batch already exists for that day (#${first.number})` : null;
+            };
+            // RULE-END
+            const { owner, repo } = context.repo;
+            const all = (await github.paginate(github.rest.issues.listForRepo, { owner, repo, state: 'all', per_page: 100 }))
+              .filter(i => !i.pull_request && /^Batch for /.test(i.title));
+            const sweep = context.eventName === 'push';
+            const targets = sweep ? all.filter(i => i.state === 'open')
+              : all.filter(i => i.number === context.payload.issue.number && i.state === 'open');
+            for (const issue of targets) {
+              const why = verdict(issue, all);
+              if (!why) continue;
+              const thumbs = await github.paginate(github.rest.reactions.listForIssue,
+                { owner, repo, issue_number: issue.number, content: '+1' });
+              // never close a batch the owner already approved
+              if (thumbs.some(r => r.user && r.user.login === owner && r.user.type === 'User')) continue;
+              await github.rest.issues.createComment({ owner, repo, issue_number: issue.number,
+                body: `Closed by the batch guard: ${why}. Only the noon job creates batch issues. ` +
+                      'The pull requests listed here will be in the next noon batch. Do not create another.' });
+              await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed', state_reason: 'not_planned' });
+              core.notice(`rejected #${issue.number}: ${why}`);
+            }
