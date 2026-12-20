@@ -1,8 +1,8 @@
 name: Autopilot (nightly)
 
-# Runs pr-autopilot.py over every open PR once a day. Report-only unless the repository variable
-# AUTOPILOT_ACTING is "on". Even then it only merges what the script decides and GitHub's required
-# checks allow, and pr-autopilot.py itself holds all code until ROLLBACK_PROVEN is true.
+# Runs pr-autopilot.py over every open PR once a day. Acting unless the repository variable
+# AUTOPILOT_ACTING is set to anything but "on" (the kill switch). It only merges what the script decides and GitHub's required
+# checks allow, and pr-autopilot.py itself holds code in every repo not listed in ROLLBACK_PROVEN.
 # Needs the repository secret APP_KEY (the GitHub App's private key). That key is never stored in AWS.
 
 on:
@@ -34,10 +34,10 @@ jobs:
           token: ${{ steps.app.outputs.token }}
           path: toolchain
           sparse-checkout: tools
-      - name: Decide, and merge only when AUTOPILOT_ACTING is on
+      - name: Decide, and merge unless AUTOPILOT_ACTING switches it off
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          ACTING: ${{ vars.AUTOPILOT_ACTING }}
+          ACTING: ${{ vars.AUTOPILOT_ACTING || 'on' }}
         run: |
           set -euo pipefail
           if [ "$ACTING" = "on" ]; then
