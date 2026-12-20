@@ -62,5 +62,12 @@ const U = (login, type = 'User') => ({ login, type });
   await t('non-strict caller also accepts the owner thumbs-up: ok', { policy: false }, true);
   await t('non-strict caller, no reaction: held', { policy: false, reactions: [] }, false);
   await t('a real review approval still works', { reactions: [], reviews: [{ user: U('petebeke'), state: 'APPROVED', commit_id: 'abc1234def' }] }, true);
+  const R = (login, type) => ({ user: U(login, type), state: 'APPROVED', commit_id: 'abc1234def' });
+  const APP = R('petebeke-agent[bot]', 'Bot');
+  await t('App-only approval, strict, App listed as approver: held', { reactions: [], reviews: [APP], approvers: 'petebeke\npetebeke-agent[bot]\n' }, false);
+  await t('App-only approval, non-strict caller: held', { policy: false, reactions: [], reviews: [APP] }, false);
+  await t('another human, non-strict caller: held', { policy: false, reactions: [], reviews: [R('mallory')] }, false);
+  await t('owner login as Bot review: held', { policy: false, reactions: [], reviews: [R('petebeke', 'Bot')] }, false);
+  await t('owner review, non-strict caller: ok', { policy: false, reactions: [], reviews: [R('petebeke')] }, true);
   await t('two-way PR with no classified files still fails as before', { labels: ['door:two-way'] }, false); // no files mocked -> file list incomplete -> fails, as before
 })();

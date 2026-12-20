@@ -142,7 +142,7 @@ jobs:
               const approvers = policy
                 ? lines(await baseFile('.github/door-approvers.txt')).map(s => s.toLowerCase())
                 : null;
-              const who = approvers ? ' from ' + (approvers.join(' or ') || '(no approver listed)') : '';
+              const who = ' from ' + BATCH_APPROVER;
               const reviews = await github.paginate(github.rest.pulls.listReviews,
                 { owner, repo, pull_number: number, per_page: 100 });
               // Each reviewer's latest verdict counts; a plain comment does not change it.
@@ -153,7 +153,10 @@ jobs:
                 }
               }
               const approvals = [...latest]
-                .filter(([login, r]) => r.state === 'APPROVED' && (!approvers || approvers.includes(login)))
+                .filter(([login, r]) => r.state === 'APPROVED' && (!approvers || approvers.includes(login))
+                  // Only the owner, as a real user, approves a one-way PR, in every mode. An app or bot
+                  // approval never counts, so an agent cannot satisfy the gate on its own work.
+                  && login === BATCH_APPROVER && r.user.type === 'User')
                 .map(([, r]) => r);
               if (approvals.some(r => r.commit_id === pr.head.sha)) {
                 core.info('door:one-way, approved on the current commit -- OK');
