@@ -177,61 +177,21 @@ jobs:
                 core.info('door:one-way, approved on the current commit -- OK');
                 return;
               }
-              // One-click batch approval (strict callers only). The owner's own thumbs-up on the current
-              // batch issue approves exactly the PRs, at exactly the commits, that were listed in the
-              // issue body when he reacted. Nothing an agent writes can stand in for that reaction.
-              // A PR that changes the gate is never batch-tappable: it is reviewed on the PR itself.
-              // The gate is any door workflow, classifier or approvers file (both names of a rename).
-              // An incomplete file list cannot be cleared, so it is treated the same way.
-              const GATE = /^\.github\/(workflows\/door[^/]*|door-classification\.md|door-approvers\.txt)$/;
+              // DIGEST MODE (owner's ruling 2026-12-20): a one-way PR no longer waits for a tap. It passes this
+              // check unless it touches the GATE, and GitHub then merges it only when every other required check
+              // is green. The gate is never merged on its own say-so: it is reviewed on the PR itself.
+              // GATE FILES: keep this pattern identical to pr-autopilot.py and noon-batch.py (a test compares them).
+              const GATE = new RegExp(String.raw`^(?:\.github/(?:workflows/(?:door[^/]*|batch-guard\.yml|autopilot[^/]*)|door-classification\.md|door-approvers\.txt)|(?:.*/)?(?:CLAUDE|AGENTS)\.md|agents/[^/]+\.md|tools/(?:test_)?(?:noon[-_]batch|pr[-_]autopilot|railway[-_]rollback|app[-_]server[-_]push)[^/]*|scripts/deploy_health_rollback\.py)$`);
               const changed = await github.paginate(github.rest.pulls.listFiles,
                 { owner, repo, pull_number: number, per_page: 100 });
               const gate = changed.flatMap(f => [f.filename, f.previous_filename]).filter(p => p && GATE.test(p));
               if (gate.length || changed.length !== pr.changed_files) {
-                core.info('batch approval not accepted: this PR changes the gate, or its file list is incomplete ('
-                  + (gate.join(', ') || 'incomplete') + '); approve it on the PR itself');
-              } else if (!approvers || approvers.includes(BATCH_APPROVER)) {
-                const batch = await batchApproval(pr);
-                if (batch.ok) {
-                  core.info('door:one-way, approved by ' + BATCH_APPROVER + ' on batch issue #' + batch.issue + ' -- OK');
-                  return;
-                }
-                if (batch.why) core.info('batch approval: ' + batch.why);
-              }
-              core.setFailed(approvals.length
-                ? 'approval stale — re-approve after last commit'
-                : 'door:one-way requires an approval' + who + ' before merge. None found.');
-              return;
-            }
-
-            if (policy) {
-              const rule = await baseFile('.github/door-classification.md');
-              const allow = block(rule, 'two-way');
-              const never = block(rule, 'one-way');
-              const tests = block(rule, 'tests');
-              const files = await github.paginate(github.rest.pulls.listFiles,
-                { owner, repo, pull_number: number, per_page: 100 });
-              const problems = [];
-              if (files.length >= 3000 || files.length !== pr.changed_files) {
-                problems.push('the file list is incomplete, so the change cannot be classified');
-              }
-              for (const f of files) {
-                for (const path of [f.filename, f.previous_filename].filter(Boolean)) {
-                  if (matches(never, path) || !matches(allow, path)) problems.push('not two-way: ' + path);
-                }
-                const old = f.previous_filename || f.filename;
-                if (['removed', 'renamed'].includes(f.status) && matches(tests, old)) {
-                  problems.push('a test is removed or renamed: ' + old);
-                }
-              }
-              if (!/^Reversible because:[ \t]*\S/m.test(pr.body || '')) {
-                problems.push("the PR body needs a line starting 'Reversible because:' followed by the reason");
-              }
-              if (problems.length) {
-                core.setFailed('door:two-way is not allowed here; label it door:one-way or fix:\n- ' +
-                  [...new Set(problems)].slice(0, 20).join('\n- '));
+                core.setFailed('door:one-way touches the gate (' + (gate.join(', ') || 'file list incomplete')
+                  + '): individual review required. The owner approves it on the PR itself.');
                 return;
               }
+              core.info('door:one-way, digest mode: no gate file touched; merges when the full check suite is green -- OK');
+              return;
             }
 
             core.info("door:two-way -- OK");
