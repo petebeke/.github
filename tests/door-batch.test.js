@@ -22,7 +22,7 @@ function world(o = {}) {
       issues: { listForRepo: async () => ({ data: [{ number: 9, title: w.title || 'Batch for 17 Dec', body: w.issueBody, user: { login: w.issueUser } }] }), listComments: 'LC' },
       reactions: { listForIssue: 'RX' },
     },
-    paginate: async (fn) => fn === 'LR' ? w.reviews : fn === 'RX' ? w.reactions : fn === 'LC' ? w.comments : [],
+    paginate: async (fn) => fn === 'LR' ? w.reviews : fn === 'RX' ? w.reactions : fn === 'LC' ? w.comments : fn === 'LF' ? (w.files || [{ filename: 'app.py', status: 'modified' }]) : [],
     graphql: async (q) => q.includes('userContentEdits')
       ? ({ repository: { issue: { userContentEdits: { nodes: w.edits } } } })
       : ({ repository: { issues: { nodes: [{ number: 9, title: w.title || 'Batch for 17 Dec', body: w.issueBody,
@@ -61,6 +61,11 @@ const U = (login, type = 'User') => ({ login, type });
   await t('owner not in approvers file: held', { approvers: 'someoneelse\n' }, false);
   await t('non-strict caller also accepts the owner thumbs-up: ok', { policy: false }, true);
   await t('non-strict caller, no reaction: held', { policy: false, reactions: [] }, false);
+  for (const f of ['.github/workflows/door-check.yml', '.github/workflows/door-tag-check.yml', '.github/door-classification.md', '.github/door-approvers.txt'])
+    await t('gate file is never batch-tappable: ' + f, { files: [{ filename: f, status: 'modified' }] }, false);
+  await t('gate file renamed away is never batch-tappable', { files: [{ filename: 'x.yml', previous_filename: '.github/workflows/door-check.yml', status: 'renamed' }] }, false);
+  await t('incomplete file list: held', { files: [] }, false);
+  await t('gate file with a real review approval still works', { files: [{ filename: '.github/door-approvers.txt', status: 'modified' }], reactions: [], reviews: [{ user: U('petebeke'), state: 'APPROVED', commit_id: 'abc1234def' }] }, true);
   await t('a real review approval still works', { reactions: [], reviews: [{ user: U('petebeke'), state: 'APPROVED', commit_id: 'abc1234def' }] }, true);
   await t('two-way PR with no classified files still fails as before', { labels: ['door:two-way'] }, false); // no files mocked -> file list incomplete -> fails, as before
 })();

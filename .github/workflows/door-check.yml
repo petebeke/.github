@@ -18,7 +18,7 @@ jobs:
       pull-requests: read
     uses: petebeke/.github/.github/workflows/door-tag-check.yml@main
     with:
-      policy: false  # switched on by a follow-up PR, once the policy files are on main
+      policy: true
   # A passing run does not replace an earlier failed run of the same check on the same commit (for
   # example the run made before the approval), and the failed one still blocks the merge. Once this
   # run has passed, re-run those. Each re-run re-reads the PR, so nothing stale can turn green.

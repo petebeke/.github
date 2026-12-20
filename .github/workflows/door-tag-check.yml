@@ -162,7 +162,17 @@ jobs:
               // One-click batch approval (strict callers only). The owner's own thumbs-up on the current
               // batch issue approves exactly the PRs, at exactly the commits, that were listed in the
               // issue body when he reacted. Nothing an agent writes can stand in for that reaction.
-              if (!approvers || approvers.includes(BATCH_APPROVER)) {
+              // A PR that changes the gate is never batch-tappable: it is reviewed on the PR itself.
+              // The gate is any door workflow, classifier or approvers file (both names of a rename).
+              // An incomplete file list cannot be cleared, so it is treated the same way.
+              const GATE = /^\.github\/(workflows\/door[^/]*|door-classification\.md|door-approvers\.txt)$/;
+              const changed = await github.paginate(github.rest.pulls.listFiles,
+                { owner, repo, pull_number: number, per_page: 100 });
+              const gate = changed.flatMap(f => [f.filename, f.previous_filename]).filter(p => p && GATE.test(p));
+              if (gate.length || changed.length !== pr.changed_files) {
+                core.info('batch approval not accepted: this PR changes the gate, or its file list is incomplete ('
+                  + (gate.join(', ') || 'incomplete') + '); approve it on the PR itself');
+              } else if (!approvers || approvers.includes(BATCH_APPROVER)) {
                 const batch = await batchApproval(pr);
                 if (batch.ok) {
                   core.info('door:one-way, approved by ' + BATCH_APPROVER + ' on batch issue #' + batch.issue + ' -- OK');
