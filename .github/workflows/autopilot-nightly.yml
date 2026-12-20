@@ -7,7 +7,7 @@ name: Autopilot (nightly)
 
 on:
   schedule:
-    - cron: "0 9 * * *"   # 09:00 UTC daily
+    - cron: "*/10 * * * *"   # every 10 minutes, so a thumbs-up is acted on without anyone pressing Run
   workflow_dispatch:
 
 permissions:
