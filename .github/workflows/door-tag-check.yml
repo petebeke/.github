@@ -50,6 +50,21 @@ jobs:
               return;
             }
 
+            // Only the owner may be listed as an approver. A PR that lists an app, an agent login or
+            // anyone else is rejected outright, whatever its tag or who approved it.
+            const APPROVERS_FILE = '.github/door-approvers.txt';
+            const touched = await github.paginate(github.rest.pulls.listFiles,
+              { owner, repo, pull_number: number, per_page: 100 });
+            if (touched.some(f => f.filename === APPROVERS_FILE && f.status !== 'removed')) {
+              const res = await github.rest.repos.getContent({ owner, repo, path: APPROVERS_FILE, ref: pr.head.sha });
+              const extra = Buffer.from(res.data.content, 'base64').toString('utf8').split('\n')
+                .map(l => l.trim()).filter(l => l && !l.startsWith('#') && l.toLowerCase() !== 'petebeke');
+              if (extra.length) {
+                core.setFailed('only petebeke may be listed in ' + APPROVERS_FILE + '; remove: ' + extra.join(', '));
+                return;
+              }
+            }
+
             // With policy on, a missing or unreadable file is a failure, never a pass.
             async function baseFile(path) {
               const res = await github.rest.repos.getContent({ owner, repo, path, ref: pr.base.ref });
@@ -142,7 +157,7 @@ jobs:
               const approvers = policy
                 ? lines(await baseFile('.github/door-approvers.txt')).map(s => s.toLowerCase())
                 : null;
-              const who = approvers ? ' from ' + (approvers.join(' or ') || '(no approver listed)') : '';
+              const who = ' from ' + BATCH_APPROVER;
               const reviews = await github.paginate(github.rest.pulls.listReviews,
                 { owner, repo, pull_number: number, per_page: 100 });
               // Each reviewer's latest verdict counts; a plain comment does not change it.
@@ -153,7 +168,10 @@ jobs:
                 }
               }
               const approvals = [...latest]
-                .filter(([login, r]) => r.state === 'APPROVED' && (!approvers || approvers.includes(login)))
+                .filter(([login, r]) => r.state === 'APPROVED' && (!approvers || approvers.includes(login))
+                  // Only the owner, as a real user, approves a one-way PR, in every mode. An app or bot
+                  // approval never counts, so an agent cannot satisfy the gate on its own work.
+                  && login === BATCH_APPROVER && r.user.type === 'User')
                 .map(([, r]) => r);
               if (approvals.some(r => r.commit_id === pr.head.sha)) {
                 core.info('door:one-way, approved on the current commit -- OK');
