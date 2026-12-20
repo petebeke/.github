@@ -67,5 +67,19 @@ const U = (login, type = 'User') => ({ login, type });
   await t('incomplete file list: held', { files: [] }, false);
   await t('gate file with a real review approval still works', { files: [{ filename: '.github/door-approvers.txt', status: 'modified' }], reactions: [], reviews: [{ user: U('petebeke'), state: 'APPROVED', commit_id: 'abc1234def' }] }, true);
   await t('a real review approval still works', { reactions: [], reviews: [{ user: U('petebeke'), state: 'APPROVED', commit_id: 'abc1234def' }] }, true);
+  const R = (login, type) => ({ user: U(login, type), state: 'APPROVED', commit_id: 'abc1234def' });
+  const APP = R('petebeke-agent[bot]', 'Bot');
+  await t('App-only approval, strict, App listed as approver: held', { reactions: [], reviews: [APP], approvers: 'petebeke\npetebeke-agent[bot]\n' }, false);
+  await t('App-only approval, non-strict caller: held', { policy: false, reactions: [], reviews: [APP] }, false);
+  await t('another human, non-strict caller: held', { policy: false, reactions: [], reviews: [R('mallory')] }, false);
+  await t('owner login as Bot review: held', { policy: false, reactions: [], reviews: [R('petebeke', 'Bot')] }, false);
+  await t('owner review, non-strict caller: ok', { policy: false, reactions: [], reviews: [R('petebeke')] }, true);
   await t('two-way PR with no classified files still fails as before', { labels: ['door:two-way'] }, false); // no files mocked -> file list incomplete -> fails, as before
+  const A = [{ filename: '.github/door-approvers.txt', status: 'modified' }];
+  const OK = [{ user: U('petebeke'), state: 'APPROVED', commit_id: 'abc1234def' }];
+  for (const who of ['petebeke-agent[bot]', 'petebeke-agent', 'mallory'])
+    await t('adding an approver other than the owner is rejected even with owner approval: ' + who,
+      { files: A, reviews: OK, approvers: 'petebeke\n' + who + '\n' }, false);
+  await t('the same addition is rejected on a two-way PR', { labels: ['door:two-way'], files: A, approvers: 'petebeke\npetebeke-agent[bot]\n' }, false);
+  await t('removing the App from the list passes with owner approval', { files: A, reviews: OK, approvers: '# owner only\npetebeke\n' }, true);
 })();
