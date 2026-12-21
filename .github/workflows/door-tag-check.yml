@@ -181,7 +181,7 @@ jobs:
               // check unless it touches the GATE, and GitHub then merges it only when every other required check
               // is green. The gate is never merged on its own say-so: it is reviewed on the PR itself.
               // GATE FILES: keep this pattern identical to pr-autopilot.py and noon-batch.py (a test compares them).
-              const GATE = new RegExp(String.raw`^(?:\.github/(?:workflows/(?:door[^/]*|batch-guard\.yml|autopilot[^/]*)|door-classification\.md|door-approvers\.txt)|(?:.*/)?(?:CLAUDE|AGENTS)\.md|agents/[^/]+\.md|tools/(?:test_)?(?:noon[-_]batch|pr[-_]autopilot|railway[-_]rollback|app[-_]server[-_]push)[^/]*|scripts/deploy_health_rollback\.py)$`);
+              const GATE = new RegExp(String.raw`^(?:\.github/(?:workflows/(?:door[^/]*|batch-guard\.yml|autopilot[^/]*|[^/]*(?:deploy|promote|release)[^/]*\.ya?ml)|door-classification\.md|door-approvers\.txt)|(?:.*/)?(?:CLAUDE|AGENTS)\.md|agents/[^/]+\.md|commands/.+|(?:.*/)?\.claude/(?:commands|agents|hooks|skills)/.+|(?:.*/)?\.claude/settings[^/]*\.json|tools/(?:test_)?(?:noon[-_]batch|pr[-_]autopilot|railway[-_]rollback|app[-_]server[-_]push)[^/]*|scripts/deploy_health_rollback\.py)$`);
               const changed = await github.paginate(github.rest.pulls.listFiles,
                 { owner, repo, pull_number: number, per_page: 100 });
               const gate = changed.flatMap(f => [f.filename, f.previous_filename]).filter(p => p && GATE.test(p));
