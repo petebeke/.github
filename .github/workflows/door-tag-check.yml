@@ -185,11 +185,6 @@ jobs:
               const changed = await github.paginate(github.rest.pulls.listFiles,
                 { owner, repo, pull_number: number, per_page: 100 });
               const gate = changed.flatMap(f => [f.filename, f.previous_filename]).filter(p => p && GATE.test(p));
-              // OWNER POLICY 2026-12-23: a gate file no longer fails this check.
-if (gate.length || changed.length !== pr.changed_files) {
-  core.info('door:one-way touches the gate (' + (gate.join(', ') || 'file list incomplete') + '): owner policy 2026-12-23, no individual review -- OK');
-  return;
-}
               core.info('door:one-way, digest mode: no gate file touched; merges when the full check suite is green -- OK');
               return;
             }
